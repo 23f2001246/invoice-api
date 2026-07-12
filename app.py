@@ -61,9 +61,45 @@ def extract(req: InvoiceRequest):
             break
 
     # Vendor
-    m = re.search(r"Vendor[:\s]*(.+)", text, re.IGNORECASE)
-    if m:
-        result["vendor"] = m.group(1).strip()
+    vendor_patterns = [
+        r"Vendor[:\s]*(.+)",
+        r"Supplier[:\s]*(.+)",
+        r"Seller[:\s]*(.+)",
+        r"From[:\s]*(.+)",
+        r"Company[:\s]*(.+)"
+    ]
+
+    for p in vendor_patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            result["vendor"] = m.group(1).strip()
+            break
+
+    # If still not found, use the first meaningful line
+    if result["vendor"] is None:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+        skip_words = [
+            "invoice",
+            "tax invoice",
+            "invoice no",
+            "date",
+            "bill to",
+            "subtotal",
+            "total",
+            "gst",
+            "cgst",
+            "sgst",
+            "igst",
+            "currency",
+            "client"
+        ]
+
+        for line in lines:
+            lower = line.lower()
+            if not any(word in lower for word in skip_words):
+                result["vendor"] = line
+                break
 
     # Date
     date_patterns = [
@@ -96,7 +132,11 @@ def extract(req: InvoiceRequest):
     if m:
         result["currency"] = m.group(1).upper()
     else:
-        if "Rs" in text or "₹" in text:
+        if "₹" in text or "Rs" in text or "INR" in text:
             result["currency"] = "INR"
+        elif "$" in text or "USD" in text:
+            result["currency"] = "USD"
+        elif "EUR" in text or "€" in text:
+            result["currency"] = "EUR"
 
     return result
