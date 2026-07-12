@@ -28,9 +28,17 @@ def clean_amount(value):
     return float(value)
 
 
+def search_patterns(text, patterns):
+    for p in patterns:
+        m = re.search(p, text, re.IGNORECASE | re.MULTILINE)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 @app.get("/")
 def home():
-    return {"status": "Running"}
+    return {"status": "running"}
 
 
 @app.post("/extract")
@@ -47,39 +55,52 @@ def extract(req: InvoiceRequest):
         "currency": None
     }
 
-    # Invoice Number
-    patterns = [
-        r"Invoice\s*No[:\s]*([A-Za-z0-9\/\-_]+)",
-        r"Invoice\s*#[:\s]*([A-Za-z0-9\/\-_]+)",
-        r"Ref[:\s]*([A-Za-z0-9\/\-_]+)"
+    # ---------------- Invoice Number ----------------
+
+    invoice_patterns = [
+        r"Invoice\s*No\.?\s*[:#]?\s*([A-Za-z0-9\-_/]+)",
+        r"Invoice\s*#\s*[:#]?\s*([A-Za-z0-9\-_/]+)",
+        r"Invoice\s*ID\s*[:#]?\s*([A-Za-z0-9\-_/]+)",
+        r"Reference\s*[:#]?\s*([A-Za-z0-9\-_/]+)",
+        r"Ref\s*[:#]?\s*([A-Za-z0-9\-_/]+)"
     ]
 
-    for p in patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            result["invoice_no"] = m.group(1).strip()
-            break
+    result["invoice_no"] = search_patterns(text, invoice_patterns)
 
-    # Vendor
+    # ---------------- Date ----------------
+
+    date_patterns = [
+        r"Date\s*:\s*(.+)",
+        r"Issue\s*Date\s*:\s*(.+)",
+        r"Issued\s*:\s*(.+)",
+        r"Invoice\s*Date\s*:\s*(.+)"
+    ]
+
+    d = search_patterns(text, date_patterns)
+
+    if d:
+        try:
+            result["date"] = parser.parse(d).date().isoformat()
+        except:
+            pass
+
+    # ---------------- Vendor ----------------
+
     vendor_patterns = [
-        r"Vendor[:\s]*(.+)",
-        r"Supplier[:\s]*(.+)",
-        r"Seller[:\s]*(.+)",
-        r"From[:\s]*(.+)",
-        r"Company[:\s]*(.+)"
+        r"Vendor\s*:\s*(.+)",
+        r"Supplier\s*:\s*(.+)",
+        r"Seller\s*:\s*(.+)",
+        r"From\s*:\s*(.+)",
+        r"Company\s*:\s*(.+)"
     ]
 
-    for p in vendor_patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            result["vendor"] = m.group(1).strip()
-            break
+    result["vendor"] = search_patterns(text, vendor_patterns)
 
-    # If still not found, use the first meaningful line
     if result["vendor"] is None:
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
 
-        skip_words = [
+        lines = [x.strip() for x in text.splitlines() if x.strip()]
+
+        ignore = [
             "invoice",
             "tax invoice",
             "invoice no",
@@ -87,77 +108,82 @@ def extract(req: InvoiceRequest):
             "bill to",
             "subtotal",
             "total",
-            "gst",
             "cgst",
             "sgst",
             "igst",
+            "gst",
+            "amount",
             "currency",
             "client"
         ]
 
         for line in lines:
-            lower = line.lower()
-            if not any(word in lower for word in skip_words):
-                result["vendor"] = line
-                break
 
-    # Date
-    date_patterns = [
-        r"Date[:\s]*(.+)",
-        r"Issued[:\s]*(.+)"
-    ]
+            l = line.lower()
 
-    for p in date_patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            try:
-                result["date"] = parser.parse(m.group(1)).date().isoformat()
-            except:
-                pass
+            if any(word in l for word in ignore):
+                continue
+
+            if len(line) < 3:
+                continue
+
+            result["vendor"] = line
             break
 
-    # Amount (Subtotal)
+    # ---------------- Amount ----------------
+
     amount_patterns = [
-        r"Subtotal.*?([\d,]+(?:\.\d+)?)",
-        r"Sub Total.*?([\d,]+(?:\.\d+)?)",
-        r"Amount Before Tax.*?([\d,]+(?:\.\d+)?)",
-        r"Taxable Value.*?([\d,]+(?:\.\d+)?)",
-        r"Net Amount.*?([\d,]+(?:\.\d+)?)",
-        r"Amount[:\s]*Rs\.?\s*([\d,]+(?:\.\d+)?)",
-        r"Amount[:\s]*₹?\s*([\d,]+(?:\.\d+)?)"
-    ]
-    
-    for p in amount_patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            result["amount"] = clean_amount(m.group(1))
-            break
 
-    # Tax
+        r"Subtotal[^0-9]*?(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Sub\s*Total[^0-9]*?(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Amount\s*Before\s*Tax[^0-9]*?(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Taxable\s*Value[^0-9]*?(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Net\s*Amount[^0-9]*?(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Amount\s*:\s*(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)"
+
+    ]
+
+    a = search_patterns(text, amount_patterns)
+
+    if a:
+        result["amount"] = clean_amount(a)
+
+    # ---------------- Tax ----------------
+
     tax_patterns = [
-        r"GST.*?([\d,]+(?:\.\d+)?)",
-        r"CGST.*?([\d,]+(?:\.\d+)?)",
-        r"SGST.*?([\d,]+(?:\.\d+)?)",
-        r"IGST.*?([\d,]+(?:\.\d+)?)",
-        r"Tax[:\s]*₹?\s*([\d,]+(?:\.\d+)?)"
+
+        r"(?:GST|CGST|SGST|IGST)[^:\n]*:\s*(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Tax\s*Amount[^:\n]*:\s*(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)",
+        r"Tax[^:\n]*:\s*(?:Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d+)?)"
+
     ]
-    
-    for p in tax_patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            result["tax"] = clean_amount(m.group(1))
-            break
 
-    # Currency
-    m = re.search(r"Currency[:\s]*([A-Za-z]+)", text, re.IGNORECASE)
+    t = search_patterns(text, tax_patterns)
 
-    if m:
-        result["currency"] = m.group(1).upper()
+    if t:
+        result["tax"] = clean_amount(t)
+
+    # ---------------- Currency ----------------
+
+    cur = search_patterns(
+        text,
+        [
+            r"Currency\s*:\s*([A-Za-z]+)"
+        ]
+    )
+
+    if cur:
+
+        result["currency"] = cur.upper()
+
     else:
+
         if "₹" in text or "Rs" in text or "INR" in text:
             result["currency"] = "INR"
+
         elif "$" in text or "USD" in text:
             result["currency"] = "USD"
+
         elif "EUR" in text or "€" in text:
             result["currency"] = "EUR"
 
