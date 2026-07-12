@@ -117,14 +117,36 @@ def extract(req: InvoiceRequest):
             break
 
     # Amount (Subtotal)
-    m = re.search(r"Subtotal.*?([\d,]+\.\d+)", text, re.IGNORECASE)
-    if m:
-        result["amount"] = clean_amount(m.group(1))
+    amount_patterns = [
+        r"Subtotal.*?([\d,]+(?:\.\d+)?)",
+        r"Sub Total.*?([\d,]+(?:\.\d+)?)",
+        r"Amount Before Tax.*?([\d,]+(?:\.\d+)?)",
+        r"Taxable Value.*?([\d,]+(?:\.\d+)?)",
+        r"Net Amount.*?([\d,]+(?:\.\d+)?)",
+        r"Amount[:\s]*Rs\.?\s*([\d,]+(?:\.\d+)?)",
+        r"Amount[:\s]*₹?\s*([\d,]+(?:\.\d+)?)"
+    ]
+    
+    for p in amount_patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            result["amount"] = clean_amount(m.group(1))
+            break
 
     # Tax
-    m = re.search(r"(GST|CGST|SGST|IGST).*?([\d,]+\.\d+)", text, re.IGNORECASE)
-    if m:
-        result["tax"] = clean_amount(m.group(2))
+    tax_patterns = [
+        r"GST.*?([\d,]+(?:\.\d+)?)",
+        r"CGST.*?([\d,]+(?:\.\d+)?)",
+        r"SGST.*?([\d,]+(?:\.\d+)?)",
+        r"IGST.*?([\d,]+(?:\.\d+)?)",
+        r"Tax[:\s]*₹?\s*([\d,]+(?:\.\d+)?)"
+    ]
+    
+    for p in tax_patterns:
+        m = re.search(p, text, re.IGNORECASE)
+        if m:
+            result["tax"] = clean_amount(m.group(1))
+            break
 
     # Currency
     m = re.search(r"Currency[:\s]*([A-Za-z]+)", text, re.IGNORECASE)
